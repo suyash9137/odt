@@ -1,0 +1,16 @@
+torch>=2.4
+torchvision
+ultralytics>=8.3
+lap>=0.5.12
+opencv-python-headless>=4.9
+imageio-ffmpeg
+streamlit>=1.40,<2
+plotly>=5.20
+pandas>=2.2
+psutil>=5.9
+PyYAML>=6.0
+SQLAlchemy>=2.0.40
+psycopg[binary]>=3.2
+python-dotenv
+numpy
+pytest

@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: sightline-vision
+    runtime: python
+    plan: starter
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    healthCheckPath: /_stcore/health
+    autoDeploy: true
+    disk:
+      name: sightline-storage
+      mountPath: /var/data/sightline
+      sizeGB: 5
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sightline-db
+          property: connectionString
+      - key: DATA_DIR
+        value: /var/data/sightline/data
+      - key: MODEL_DIR
+        value: /var/data/sightline/models
+      - key: VISION_ALLOW_SQLITE_FALLBACK
+        value: "0"
+      - key: BACKEND_HEALTH_PATH
+        value: /_stcore/health
+
+databases:
+  - name: sightline-db
+    plan: free
+    databaseName: vision
+    user: vision

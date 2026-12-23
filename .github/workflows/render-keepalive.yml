@@ -1,0 +1,116 @@
+name: Render Keep-Alive & Availability Monitor
+
+on:
+  schedule:
+    # Runs every 12 minutes (within 10-14 min target) to reduce free-tier spin-down.
+    # GitHub Actions cron uses UTC and may experience slight scheduling jitter.
+    - cron: "*/12 * * * *"
+  workflow_dispatch:
+    inputs:
+      timeout_seconds:
+        description: "HTTP request timeout (seconds)"
+        required: false
+        default: "10"
+      max_retries:
+        description: "Max retry attempts on failure"
+        required: false
+        default: "3"
+
+concurrency:
+  group: render-keepalive-monitor
+  cancel-in-progress: false
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check backend availability with retries & backoff
+        env:
+          BACKEND_URL: ${{ vars.RENDER_BACKEND_URL }}
+          HEALTH_PATH: ${{ vars.RENDER_HEALTH_PATH || '/health' }}
+          TIMEOUT_SEC: ${{ github.event.inputs.timeout_seconds || vars.HEALTH_TIMEOUT_SECONDS || '10' }}
+          MAX_RETRIES: ${{ github.event.inputs.max_retries || vars.HEALTH_MAX_RETRIES || '3' }}
+        run: |
+          set -u
+
+          if [ -z "${BACKEND_URL}" ]; then
+            echo "::warning::vars.RENDER_BACKEND_URL is not configured. Set it in Settings > Secrets and variables > Actions > Variables."
+            {
+              echo "### Render Availability Check — Skipped"
+              echo "- **Reason:** \`vars.RENDER_BACKEND_URL\` is not set."
+              echo "- **Timestamp (UTC):** $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          BASE_URL="${BACKEND_URL%/}"
+          TARGET_URL="${BASE_URL}${HEALTH_PATH}"
+          ATTEMPT=1
+          BACKOFF=2
+          SUCCESS=0
+          LAST_CODE="000"
+          LAST_TIME="0"
+
+          echo "Monitoring target: ${TARGET_URL} (timeout=${TIMEOUT_SEC}s, max_retries=${MAX_RETRIES})"
+
+          while [ "$ATTEMPT" -le "$MAX_RETRIES" ]; do
+            TS="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            OUT=$(curl -sS -o /tmp/health_body.txt -w "%{http_code} %{time_total}" \
+              --max-time "$TIMEOUT_SEC" \
+              --connect-timeout "$TIMEOUT_SEC" \
+              "$TARGET_URL" 2>/tmp/curl_err.txt || true)
+
+            LAST_CODE=$(echo "$OUT" | awk '{print $1}')
+            LAST_TIME=$(echo "$OUT" | awk '{print $2}')
+            LAST_CODE="${LAST_CODE:-000}"
+            LAST_TIME="${LAST_TIME:-0}"
+
+            echo "[$TS] Attempt $ATTEMPT/$MAX_RETRIES -> HTTP $LAST_CODE (${LAST_TIME}s)"
+
+            if [ "$LAST_CODE" = "200" ]; then
+              SUCCESS=1
+              break
+            fi
+
+            if [ -s /tmp/curl_err.txt ]; then
+              echo "  curl error: $(cat /tmp/curl_err.txt)"
+            fi
+
+            if [ "$ATTEMPT" -lt "$MAX_RETRIES" ]; then
+              echo "  Retrying in ${BACKOFF}s..."
+              sleep "$BACKOFF"
+              BACKOFF=$((BACKOFF * 2))
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          TS_END="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          if [ "$SUCCESS" -eq 1 ]; then
+            {
+              echo "### Render Availability Check — Healthy"
+              echo "| Field | Value |"
+              echo "|---|---|"
+              echo "| **Endpoint** | \`${TARGET_URL}\` |"
+              echo "| **HTTP Status** | \`${LAST_CODE}\` |"
+              echo "| **Response Time** | \`${LAST_TIME}s\` |"
+              echo "| **Attempts** | \`${ATTEMPT}/${MAX_RETRIES}\` |"
+              echo "| **Timestamp (UTC)** | \`${TS_END}\` |"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Render Availability Check — Unreachable / Degraded"
+              echo "| Field | Value |"
+              echo "|---|---|"
+              echo "| **Endpoint** | \`${TARGET_URL}\` |"
+              echo "| **Last HTTP Status** | \`${LAST_CODE}\` |"
+              echo "| **Last Response Time** | \`${LAST_TIME}s\` |"
+              echo "| **Attempts** | \`${MAX_RETRIES}/${MAX_RETRIES}\` |"
+              echo "| **Timestamp (UTC)** | \`${TS_END}\` |"
+              echo ""
+              echo "> Check Render dashboard logs if downtime persists."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Health check failed for ${TARGET_URL} after ${MAX_RETRIES} attempts (HTTP ${LAST_CODE})."
+            exit 1
+          fi

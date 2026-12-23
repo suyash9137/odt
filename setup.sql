@@ -1,0 +1,2 @@
+CREATE USER vision WITH PASSWORD 'vision';
+CREATE DATABASE vision OWNER vision;

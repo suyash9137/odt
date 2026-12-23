@@ -1,0 +1,17 @@
+[theme]
+base="dark"
+primaryColor="#ffc23d"
+backgroundColor="#0a0f14"
+secondaryBackgroundColor="#111821"
+
+[server]
+headless=true
+enableXsrfProtection=true
+fileWatcherType="none"
+maxUploadSize=500
+
+[browser]
+gatherUsageStats=false
+
+[client]
+showErrorDetails=false
